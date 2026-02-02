@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Papa from "papaparse";
+import * as XLSX from "xlsx";
 import type { MemberRecord, ClientRecord } from "@/types";
 import { sampleMembers, sampleClients } from "@/lib/sampleData";
 
@@ -9,6 +10,57 @@ interface UploadStepProps {
   onDataLoaded: (members: MemberRecord[], clients: ClientRecord[]) => void;
   membersCount: number;
   clientsCount: number;
+}
+
+const ACCEPTED_TYPES = ".csv,.xlsx,.xls";
+
+function excelToRows(file: File): Promise<Record<string, string>[]> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = new Uint8Array(e.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: "array" });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json<Record<string, string>>(firstSheet, {
+          raw: false,
+          defval: "",
+        });
+        resolve(rows);
+      } catch {
+        reject(new Error("Failed to parse Excel file."));
+      }
+    };
+    reader.onerror = () => reject(new Error("Failed to read file."));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function isExcel(file: File): boolean {
+  const ext = file.name.toLowerCase();
+  return ext.endsWith(".xlsx") || ext.endsWith(".xls");
+}
+
+function mapMemberRow(row: Record<string, string>): MemberRecord {
+  return {
+    internalId: parseInt(row["Internal ID"] || row["internalId"] || "0"),
+    countOfId: parseInt(row["Count of ID"] || row["countOfId"] || "1"),
+    dateCreated: row["Date Created"] || row["dateCreated"] || "",
+    firmName: row["Firm Name"] || row["firmName"] || "",
+    memberName: row["Member Name"] || row["memberName"] || "",
+    firstName: row["First Name"] || row["firstName"] || "",
+    lastName: row["Last Name"] || row["lastName"] || "",
+    email: row["Email"] || row["email"] || "",
+  };
+}
+
+function mapClientRow(row: Record<string, string>): ClientRecord {
+  return {
+    internalId: parseInt(row["Internal ID"] || row["internalId"] || "0"),
+    name: row["Name"] || row["name"] || "",
+    modifiedFirstName: row["Modified First Name"] || row["modifiedFirstName"] || "",
+    email: row["Email"] || row["email"] || "",
+  };
 }
 
 export default function UploadStep({
@@ -24,71 +76,69 @@ export default function UploadStep({
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
 
-  function parseMemberCSV(file: File) {
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => {
-        try {
-          const parsed: MemberRecord[] = (results.data as Record<string, string>[]).map((row) => ({
-            internalId: parseInt(row["Internal ID"] || row["internalId"] || "0"),
-            countOfId: parseInt(row["Count of ID"] || row["countOfId"] || "1"),
-            dateCreated: row["Date Created"] || row["dateCreated"] || "",
-            firmName: row["Firm Name"] || row["firmName"] || "",
-            memberName: row["Member Name"] || row["memberName"] || "",
-            firstName: row["First Name"] || row["firstName"] || "",
-            lastName: row["Last Name"] || row["lastName"] || "",
-            email: row["Email"] || row["email"] || "",
-          }));
-          setMembers(parsed.filter((m) => m.internalId && m.email));
-          setMemberFile(file.name);
-          setErrors((prev) => prev.filter((e) => !e.includes("Member")));
-        } catch {
-          setErrors((prev) => [...prev, "Failed to parse Member CSV. Check column headers."]);
-        }
-      },
-      error: () => {
-        setErrors((prev) => [...prev, "Failed to read Member CSV file."]);
-      },
-    });
+  async function parseMemberFile(file: File) {
+    try {
+      let rows: Record<string, string>[];
+
+      if (isExcel(file)) {
+        rows = await excelToRows(file);
+      } else {
+        rows = await new Promise((resolve, reject) => {
+          Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: (results) => resolve(results.data as Record<string, string>[]),
+            error: () => reject(new Error("Failed to read CSV file.")),
+          });
+        });
+      }
+
+      const parsed = rows.map(mapMemberRow).filter((m) => m.internalId && m.email);
+      setMembers(parsed);
+      setMemberFile(file.name);
+      setErrors((prev) => prev.filter((e) => !e.includes("Member")));
+    } catch {
+      setErrors((prev) => [...prev, "Failed to parse Member file. Check format and column headers."]);
+    }
   }
 
-  function parseClientCSV(file: File) {
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => {
-        try {
-          const parsed: ClientRecord[] = (results.data as Record<string, string>[]).map((row) => ({
-            internalId: parseInt(row["Internal ID"] || row["internalId"] || "0"),
-            name: row["Name"] || row["name"] || "",
-            modifiedFirstName: row["Modified First Name"] || row["modifiedFirstName"] || "",
-            email: row["Email"] || row["email"] || "",
-          }));
-          setClients(parsed.filter((c) => c.internalId && c.email));
-          setClientFile(file.name);
-          setErrors((prev) => prev.filter((e) => !e.includes("Client")));
-        } catch {
-          setErrors((prev) => [...prev, "Failed to parse Client CSV. Check column headers."]);
-        }
-      },
-      error: () => {
-        setErrors((prev) => [...prev, "Failed to read Client CSV file."]);
-      },
-    });
+  async function parseClientFile(file: File) {
+    try {
+      let rows: Record<string, string>[];
+
+      if (isExcel(file)) {
+        rows = await excelToRows(file);
+      } else {
+        rows = await new Promise((resolve, reject) => {
+          Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: (results) => resolve(results.data as Record<string, string>[]),
+            error: () => reject(new Error("Failed to read CSV file.")),
+          });
+        });
+      }
+
+      const parsed = rows.map(mapClientRow).filter((c) => c.internalId && c.email);
+      setClients(parsed);
+      setClientFile(file.name);
+      setErrors((prev) => prev.filter((e) => !e.includes("Client")));
+    } catch {
+      setErrors((prev) => [...prev, "Failed to parse Client file. Check format and column headers."]);
+    }
   }
 
   function loadSampleData() {
     setMembers(sampleMembers);
     setClients(sampleClients);
-    setMemberFile("sample_members.csv");
-    setClientFile("sample_clients.csv");
+    setMemberFile("sample_members (built-in)");
+    setClientFile("sample_clients (built-in)");
     onDataLoaded(sampleMembers, sampleClients);
   }
 
   function handleProceed() {
     if (members.length === 0) {
-      setErrors(["Please upload a Member list CSV file."]);
+      setErrors(["Please upload a Member list file."]);
       return;
     }
     onDataLoaded(members, clients);
@@ -101,8 +151,9 @@ export default function UploadStep({
           Upload Your Data
         </h2>
         <p className="text-text-secondary">
-          Upload your Member and Client lists as CSV files to begin duplicate
-          detection. The Client list is optional but enables cross-database matching.
+          Upload your Member and Client lists as Excel (.xlsx, .xls) or CSV files
+          to begin duplicate detection. The Client list is optional but enables
+          cross-database matching.
         </p>
       </div>
 
@@ -132,9 +183,9 @@ export default function UploadStep({
           <input
             ref={memberFileRef}
             type="file"
-            accept=".csv"
+            accept={ACCEPTED_TYPES}
             className="hidden"
-            onChange={(e) => e.target.files?.[0] && parseMemberCSV(e.target.files[0])}
+            onChange={(e) => e.target.files?.[0] && parseMemberFile(e.target.files[0])}
           />
 
           <button
@@ -148,8 +199,8 @@ export default function UploadStep({
               </div>
             ) : (
               <div>
-                <p className="text-text-secondary font-medium">Click to upload Member CSV</p>
-                <p className="text-xs text-text-muted mt-1">or drag and drop</p>
+                <p className="text-text-secondary font-medium">Click to upload Member file</p>
+                <p className="text-xs text-text-muted mt-1">Accepts .xlsx, .xls, or .csv</p>
               </div>
             )}
           </button>
@@ -179,9 +230,9 @@ export default function UploadStep({
           <input
             ref={clientFileRef}
             type="file"
-            accept=".csv"
+            accept={ACCEPTED_TYPES}
             className="hidden"
-            onChange={(e) => e.target.files?.[0] && parseClientCSV(e.target.files[0])}
+            onChange={(e) => e.target.files?.[0] && parseClientFile(e.target.files[0])}
           />
 
           <button
@@ -195,8 +246,8 @@ export default function UploadStep({
               </div>
             ) : (
               <div>
-                <p className="text-text-secondary font-medium">Click to upload Client CSV</p>
-                <p className="text-xs text-text-muted mt-1">Optional - enables cross-database matching</p>
+                <p className="text-text-secondary font-medium">Click to upload Client file</p>
+                <p className="text-xs text-text-muted mt-1">Optional - Accepts .xlsx, .xls, or .csv</p>
               </div>
             )}
           </button>

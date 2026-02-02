@@ -19,6 +19,7 @@
     "react-dom": "^19.2.4",
     "string-similarity-js": "^2.1.4",
     "tailwindcss": "^4.1.18",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "xlsx": "^0.18.5"
   }
 }
